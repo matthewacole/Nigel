@@ -1,0 +1,654 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Nigel — A New Word Game</title>
+  <meta name="description" content="Nigel is coming. A reimagined word game built with the MAGPIE AI Engine." />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            display: ['-apple-system', 'BlinkMacSystemFont', '"SF Pro Display"', '"SF Pro Text"', 'system-ui', 'sans-serif'],
+          }
+        }
+      }
+    }
+  </script>
+  <style>
+    :root {
+      --board-bg: #F5F5F7;
+      --square-bg: #E8E8ED;
+      --square-border: #D1D1D6;
+      --tile-bg: #FFFFF7;
+      --tile-text: #26262B;
+      --tile-shadow: rgba(0,0,0,0.12);
+      --tw: #D94747;
+      --dw: #E68C8C;
+      --tl: #59ABE6;
+      --dl: #B3D4F2;
+      --star: #875EF7;
+      --text-on-tw: #fff;
+      --text-on-dw: #fff;
+      --text-on-tl: #fff;
+      --text-on-dl: #26262B;
+      --text-on-star: #fff;
+    }
+    .dark {
+      --board-bg: #1C1C1F;
+      --square-bg: #2E2E33;
+      --square-border: #4D4D52;
+      --tile-bg: #38383D;
+      --tile-text: #F2F2F7;
+      --tile-shadow: rgba(0,0,0,0.35);
+      --tw: #A63838;
+      --dw: #8C4D4D;
+      --tl: #4080B3;
+      --dl: #598099;
+      --star: #A685FF;
+      --text-on-dl: #E8E8ED;
+    }
+    html {
+      scroll-behavior: smooth;
+      transition: background-color 2s cubic-bezier(0.16, 1, 0.3, 1), color 2s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    body {
+      transition: background-color 2s cubic-bezier(0.16, 1, 0.3, 1), color 2s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    *, *::before, *::after {
+      transition-property: background-color, border-color, color, fill, stroke, box-shadow;
+      transition-duration: 2s;
+      transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    body { font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text', system-ui, sans-serif; }
+    .gradient-text {
+      background: linear-gradient(135deg, #875EF7, #59ABFA);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      background-clip: text;
+    }
+    .hero-glow {
+      background:
+        radial-gradient(ellipse 700px 500px at 25% 40%, rgba(135,94,247,0.10) 0%, transparent 70%),
+        radial-gradient(ellipse 600px 500px at 75% 55%, rgba(89,171,250,0.08) 0%, transparent 70%);
+    }
+    .dark .hero-glow {
+      background:
+        radial-gradient(ellipse 700px 500px at 25% 40%, rgba(166,133,255,0.10) 0%, transparent 70%),
+        radial-gradient(ellipse 600px 500px at 75% 55%, rgba(115,191,255,0.08) 0%, transparent 70%);
+    }
+    .board-container {
+      display: grid;
+      grid-template-columns: repeat(15, 1fr);
+      grid-template-rows: repeat(15, 1fr);
+      gap: 1.5px;
+      background: var(--square-border);
+      padding: 1.5px;
+      border-radius: 6px;
+      width: 100%;
+      max-width: 620px;
+      aspect-ratio: 1 / 1;
+      box-shadow: 0 8px 32px rgba(0,0,0,0.08), 0 2px 8px rgba(0,0,0,0.04);
+    }
+    .dark .board-container {
+      box-shadow: 0 8px 32px rgba(0,0,0,0.25), 0 2px 8px rgba(0,0,0,0.15);
+    }
+    .board-cell {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: clamp(6px, 1.2vw, 8px);
+      font-weight: 700;
+      font-family: -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+      letter-spacing: 0.02em;
+      text-transform: uppercase;
+      position: relative;
+      user-select: none;
+    }
+    .board-cell[data-bonus="normal"] { background: var(--square-bg); }
+    .board-cell[data-bonus="tw"] { background: var(--tw); color: var(--text-on-tw); }
+    .board-cell[data-bonus="dw"] { background: var(--dw); color: var(--text-on-dw); }
+    .board-cell[data-bonus="tl"] { background: var(--tl); color: var(--text-on-tl); }
+    .board-cell[data-bonus="dl"] { background: var(--dl); color: var(--text-on-dl); }
+    .board-cell[data-bonus="star"] { background: var(--star); color: var(--text-on-star); }
+    .tile-piece {
+      position: absolute;
+      inset: 1px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 4px;
+      background: var(--tile-bg);
+      color: var(--tile-text);
+      box-shadow: 0 1px 3px var(--tile-shadow);
+      z-index: 2;
+      cursor: default;
+      transition: transform 0.15s ease, box-shadow 0.15s ease;
+    }
+    .tile-piece:hover {
+      transform: scale(1.08);
+      box-shadow: 0 2px 8px var(--tile-shadow);
+    }
+    .tile-piece.selected {
+      box-shadow: 0 0 0 2px #875EF7, 0 2px 12px rgba(135,94,247,0.35);
+    }
+    .dark .tile-piece.selected {
+      box-shadow: 0 0 0 2px #A685FF, 0 2px 12px rgba(166,133,255,0.35);
+    }
+    .tile-letter {
+      font-size: clamp(10px, 2.2vw, 20px);
+      font-weight: 700;
+      font-family: -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+    }
+    .tile-score {
+      position: absolute;
+      bottom: 1px;
+      right: 2px;
+      font-size: clamp(5px, 0.9vw, 8px);
+      font-weight: 600;
+      opacity: 0.7;
+      line-height: 1;
+    }
+    @keyframes fade-up {
+      from { opacity: 0; transform: translateY(24px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    @keyframes fade-in {
+      from { opacity: 0; }
+      to { opacity: 1; }
+    }
+    .animate-fade-up { animation: fade-up 0.7s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+    .animate-fade-in { animation: fade-in 0.6s ease forwards; }
+    .reveal {
+      opacity: 0;
+      transform: translateY(24px);
+      transition: opacity 0.7s cubic-bezier(0.16, 1, 0.3, 1), transform 0.7s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    .reveal.visible {
+      opacity: 1;
+      transform: translateY(0);
+    }
+    .glass {
+      background: rgba(255, 255, 255, 0.6);
+      backdrop-filter: blur(20px);
+      -webkit-backdrop-filter: blur(20px);
+    }
+    .dark .glass {
+      background: rgba(28, 28, 31, 0.6);
+    }
+    .glass-card {
+      background: rgba(255, 255, 255, 0.7);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      border: 1px solid rgba(255, 255, 255, 0.3);
+    }
+    .dark .glass-card {
+      background: rgba(44, 44, 46, 0.7);
+      border: 1px solid rgba(255, 255, 255, 0.06);
+    }
+    .countdown-item {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      min-width: 70px;
+    }
+    @media (max-width: 480px) {
+      .countdown-item { min-width: 55px; }
+    }
+    .toast {
+      position: fixed;
+      bottom: 24px;
+      left: 50%;
+      transform: translateX(-50%) translateY(80px);
+      opacity: 0;
+      transition: transform 0.4s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.4s ease;
+      z-index: 100;
+    }
+    .toast.show {
+      transform: translateX(-50%) translateY(0);
+      opacity: 1;
+    }
+    .theme-toggle-btn {
+      width: 40px;
+      height: 40px;
+      border-radius: 9999px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: background 0.2s ease, transform 0.2s ease;
+    }
+    .theme-toggle-btn:hover { transform: scale(1.05); }
+    .theme-toggle-btn:active { transform: scale(0.95); }
+    .board-cell .star-icon {
+      font-size: clamp(8px, 1.5vw, 16px);
+    }
+    .logo-tile {
+      --size: 28px;
+      width: var(--size);
+      height: var(--size);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: calc(var(--size) / 6.5);
+      background: var(--tile-bg);
+      color: var(--tile-text);
+      box-shadow: 0 1px 3px var(--tile-shadow), inset 0 0 0 0.5px rgba(255,255,255,0.5);
+      font-weight: 700;
+      font-family: -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+      position: relative;
+      line-height: 1;
+      transition: transform 0.2s ease, box-shadow 0.2s ease;
+    }
+    .logo-tile:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 4px 12px var(--tile-shadow);
+    }
+    .logo-tile .letter {
+      font-size: calc(var(--size) * 0.48);
+      font-weight: 700;
+    }
+    .logo-tile .score {
+      position: absolute;
+      bottom: calc(var(--size) * 0.04);
+      right: calc(var(--size) * 0.06);
+      font-size: calc(var(--size) * 0.22);
+      font-weight: 600;
+      opacity: 0.65;
+      line-height: 1;
+    }
+    .logo-tile-glow {
+      box-shadow: 0 0 0 2px #875EF7, 0 2px 12px rgba(135,94,247,0.35);
+    }
+    .dark .logo-tile-glow {
+      box-shadow: 0 0 0 2px #A685FF, 0 2px 12px rgba(166,133,255,0.35);
+    }
+    .logo-row {
+      display: inline-flex;
+      gap: 4px;
+      align-items: center;
+    }
+    @media (max-width: 640px) {
+      .board-cell { font-size: clamp(5px, 1.8vw, 7px); }
+      .tile-letter { font-size: clamp(7px, 3vw, 14px); }
+      .tile-score { font-size: clamp(4px, 1.2vw, 7px); }
+    }
+  </style>
+</head>
+<body class="bg-[#F5F5F7] text-[#1D1D1F] dark:bg-[#1C1C1F] dark:text-[#F5F5F7] antialiased selection:bg-[#875EF7]/20">
+
+  <!-- ========== NAV ========== -->
+  <nav class="fixed top-0 left-0 right-0 z-50 glass border-b border-[#D1D1D6]/30 dark:border-[#4D4D52]/30">
+    <div class="max-w-7xl mx-auto px-5 sm:px-8 h-16 flex items-center justify-between">
+      <a href="#" class="flex flex-col items-center leading-none" aria-label="Nigel home">
+        <span class="text-[9px] sm:text-[10px] font-semibold uppercase tracking-[0.15em] text-[#875EF7] dark:text-[#A685FF] mb-[1px]">Coming Soon</span>
+        <span class="logo-row">
+          <span class="logo-tile" style="--size:26px"><span class="letter">N</span><span class="score">1</span></span>
+          <span class="logo-tile" style="--size:26px"><span class="letter">I</span><span class="score">1</span></span>
+          <span class="logo-tile" style="--size:26px"><span class="letter">G</span><span class="score">2</span></span>
+          <span class="logo-tile" style="--size:26px"><span class="letter">E</span><span class="score">1</span></span>
+          <span class="logo-tile logo-tile-glow" style="--size:26px"><span class="letter">L</span><span class="score">1</span></span>
+        </span>
+      </a>
+      <div class="flex items-center gap-4 sm:gap-6">
+        <a href="#board" class="hidden sm:block text-sm font-medium text-[#86868B] dark:text-[#98989D] hover:text-[#1D1D1F] dark:hover:text-[#F5F5F7] transition-colors">Board</a>
+        <a href="#features" class="hidden sm:block text-sm font-medium text-[#86868B] dark:text-[#98989D] hover:text-[#1D1D1F] dark:hover:text-[#F5F5F7] transition-colors">Features</a>
+        <a href="#coming-soon" class="hidden sm:block text-sm font-medium text-[#86868B] dark:text-[#98989D] hover:text-[#1D1D1F] dark:hover:text-[#F5F5F7] transition-colors">Coming Soon</a>
+        <button id="theme-toggle" class="theme-toggle-btn bg-[#E8E8ED]/70 dark:bg-[#2E2E33]/70 text-[#86868B] dark:text-[#98989D] hover:text-[#875EF7] dark:hover:text-[#A685FF]" aria-label="Toggle theme">
+          <svg id="sun-icon" xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 hidden" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z" />
+          </svg>
+          <svg id="moon-icon" xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M21.752 15.002A9.718 9.718 0 0118 15.75c-5.385 0-9.75-4.365-9.75-9.75 0-1.33.266-2.597.748-3.752A9.753 9.753 0 003 11.25C3 16.635 7.365 21 12.75 21a9.753 9.753 0 009.002-5.998z" />
+          </svg>
+        </button>
+      </div>
+    </div>
+  </nav>
+
+  <!-- ========== HERO ========== -->
+  <section class="min-h-screen flex items-center justify-center pt-16 hero-glow overflow-hidden">
+    <div class="max-w-7xl mx-auto px-5 sm:px-8 py-20 sm:py-32 text-center">
+      <div class="animate-fade-up">
+        <span class="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-xs font-semibold tracking-wider uppercase bg-[#875EF7]/10 dark:bg-[#A685FF]/10 text-[#875EF7] dark:text-[#A685FF] border border-[#875EF7]/20 dark:border-[#A685FF]/20 mb-8">
+          <span class="w-1.5 h-1.5 rounded-full bg-[#875EF7] dark:bg-[#A685FF] animate-pulse"></span>
+          Coming Soon
+        </span>
+        <div class="logo-row mb-6 sm:mb-8 scale-75 sm:scale-100 md:scale-110 origin-center">
+          <span class="logo-tile" style="--size:72px"><span class="letter">N</span><span class="score">1</span></span>
+          <span class="logo-tile" style="--size:72px"><span class="letter">I</span><span class="score">1</span></span>
+          <span class="logo-tile" style="--size:72px"><span class="letter">G</span><span class="score">2</span></span>
+          <span class="logo-tile" style="--size:72px"><span class="letter">E</span><span class="score">1</span></span>
+          <span class="logo-tile logo-tile-glow" style="--size:72px"><span class="letter">L</span><span class="score">1</span></span>
+        </div>
+        <h1 class="text-5xl sm:text-7xl md:text-8xl lg:text-9xl font-bold tracking-tight leading-[0.9] mb-6">
+          A new<br/>
+          <span class="gradient-text">word game</span><br/>
+          is coming.
+        </h1>
+        <p class="text-lg sm:text-xl md:text-2xl text-[#86868B] dark:text-[#98989D] max-w-2xl mx-auto leading-relaxed font-normal mb-10">
+          Nigel reimagines the classic word game for a new generation. Powered by the MAGPIE AI Engine.
+        </p>
+        <div class="flex flex-col sm:flex-row items-center justify-center gap-4">
+          <a href="#coming-soon" class="inline-flex items-center gap-2 px-8 py-3.5 rounded-xl text-base font-semibold text-white shadow-lg shadow-[#875EF7]/25 hover:shadow-[#875EF7]/40 transition-all duration-300 hover:scale-[1.02] active:scale-[0.98]" style="background: linear-gradient(135deg, #875EF7, #59ABFA);">
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9" /></svg>
+            Notify Me
+          </a>
+          <a href="#board" class="inline-flex items-center gap-2 px-8 py-3.5 rounded-xl text-base font-semibold border border-[#D1D1D6] dark:border-[#4D4D52] text-[#86868B] dark:text-[#98989D] hover:bg-[#E8E8ED]/50 dark:hover:bg-[#2E2E33]/50 transition-all duration-300 hover:scale-[1.02] active:scale-[0.98]">
+            See the Board
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M19 14l-7 7m0 0l-7-7m7 7V3" /></svg>
+          </a>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ========== BOARD PREVIEW ========== -->
+  <section id="board" class="py-20 sm:py-28">
+    <div class="max-w-7xl mx-auto px-5 sm:px-8">
+      <div class="text-center mb-12 sm:mb-16 reveal">
+        <h2 class="text-3xl sm:text-5xl font-bold tracking-tight mb-4">Game Board</h2>
+        <p class="text-[#86868B] dark:text-[#98989D] text-lg max-w-xl mx-auto">The classic 15&times;15 grid, reimagined with premium tiles and smart bonuses.</p>
+      </div>
+      <div class="flex justify-center reveal">
+        <div id="board-grid" class="board-container"></div>
+      </div>
+      <div class="flex flex-wrap justify-center gap-6 mt-8 text-xs sm:text-sm text-[#86868B] dark:text-[#98989D] reveal">
+        <span class="flex items-center gap-2"><span class="w-3 h-3 rounded" style="background:var(--tw)"></span> Triple Word</span>
+        <span class="flex items-center gap-2"><span class="w-3 h-3 rounded" style="background:var(--dw)"></span> Double Word</span>
+        <span class="flex items-center gap-2"><span class="w-3 h-3 rounded" style="background:var(--tl)"></span> Triple Letter</span>
+        <span class="flex items-center gap-2"><span class="w-3 h-3 rounded" style="background:var(--dl)"></span> Double Letter</span>
+        <span class="flex items-center gap-2"><span class="w-3 h-3 rounded" style="background:var(--star)"></span> Center</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- ========== FEATURES ========== -->
+  <section id="features" class="py-20 sm:py-28 bg-white/40 dark:bg-black/20">
+    <div class="max-w-7xl mx-auto px-5 sm:px-8">
+      <div class="text-center mb-16 reveal">
+        <h2 class="text-3xl sm:text-5xl font-bold tracking-tight mb-4">Built Different</h2>
+        <p class="text-[#86868B] dark:text-[#98989D] text-lg max-w-xl mx-auto">Every detail crafted for the best word game experience.</p>
+      </div>
+      <div class="grid md:grid-cols-3 gap-6 sm:gap-8">
+        <div class="glass-card rounded-2xl p-8 sm:p-10 reveal transition-transform duration-300 hover:scale-[1.02]">
+          <div class="w-12 h-12 rounded-xl bg-[#875EF7]/10 dark:bg-[#A685FF]/10 flex items-center justify-center mb-6">
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6 text-[#875EF7] dark:text-[#A685FF]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5"><path stroke-linecap="round" stroke-linejoin="round" d="M9.813 15.904L9 18.75l-.813-2.846a4.5 4.5 0 00-3.09-3.09L2.25 12l2.846-.813a4.5 4.5 0 003.09-3.09L9 5.25l.813 2.846a4.5 4.5 0 003.09 3.09L15.75 12l-2.846.813a4.5 4.5 0 00-3.09 3.09zM18.259 8.715L18 9.75l-.259-1.035a3.375 3.375 0 00-2.455-2.456L14.25 6l1.036-.259a3.375 3.375 0 002.455-2.456L18 2.25l.259 1.035a3.375 3.375 0 002.455 2.456L21.75 6l-1.036.259a3.375 3.375 0 00-2.455 2.456zM16.894 20.567L16.5 21.75l-.394-1.183a2.25 2.25 0 00-1.423-1.423L13.5 18.75l1.183-.394a2.25 2.25 0 001.423-1.423l.394-1.183.394 1.183a2.25 2.25 0 001.423 1.423l1.183.394-1.183.394a2.25 2.25 0 00-1.423 1.423z" /></svg>
+          </div>
+          <h3 class="text-xl font-bold mb-3">Smart AI Opponents</h3>
+          <p class="text-[#86868B] dark:text-[#98989D] leading-relaxed">Five difficulty levels powered by the MAGPIE AI Engine. From novice to expert, every game is a challenge.</p>
+        </div>
+        <div class="glass-card rounded-2xl p-8 sm:p-10 reveal transition-transform duration-300 hover:scale-[1.02]">
+          <div class="w-12 h-12 rounded-xl bg-[#59ABFA]/10 dark:bg-[#73BFFF]/10 flex items-center justify-center mb-6">
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6 text-[#59ABFA] dark:text-[#73BFFF]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5"><path stroke-linecap="round" stroke-linejoin="round" d="M9.53 16.122a3 3 0 00-5.78 1.128 2.25 2.25 0 01-2.4 2.245 4.5 4.5 0 008.4-2.245c0-.399-.078-.78-.22-1.128zm0 0a15.998 15.998 0 003.388-1.62m-5.043-.025a15.994 15.994 0 011.622-3.395m3.42 3.42a15.995 15.995 0 004.764-4.648l3.876-5.814a1.151 1.151 0 00-1.597-1.597L14.146 6.32a15.996 15.996 0 00-4.649 4.763m3.42 3.42a6.776 6.776 0 00-3.42-3.42" /></svg>
+          </div>
+          <h3 class="text-xl font-bold mb-3">Beautiful Design</h3>
+          <p class="text-[#86868B] dark:text-[#98989D] leading-relaxed">Frosted glass racks, smooth spring animations, and an Apple-inspired interface that feels native.</p>
+        </div>
+        <div class="glass-card rounded-2xl p-8 sm:p-10 reveal transition-transform duration-300 hover:scale-[1.02]">
+          <div class="w-12 h-12 rounded-xl bg-[#875EF7]/10 dark:bg-[#A685FF]/10 flex items-center justify-center mb-6">
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6 text-[#875EF7] dark:text-[#A685FF]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5"><path stroke-linecap="round" stroke-linejoin="round" d="M11.48 3.499a.562.562 0 011.04 0l2.125 5.111a.563.563 0 00.475.345l5.518.442c.499.04.701.663.321.988l-4.204 3.602a.563.563 0 00-.182.557l1.285 5.385a.562.562 0 01-.84.61l-4.725-2.885a.563.563 0 00-.586 0L6.982 20.54a.562.562 0 01-.84-.61l1.285-5.386a.562.562 0 00-.182-.557l-4.204-3.602a.563.563 0 01.321-.988l5.518-.442a.563.563 0 00.475-.345L11.48 3.5z" /></svg>
+          </div>
+          <h3 class="text-xl font-bold mb-3">Classic Rules</h3>
+          <p class="text-[#86868B] dark:text-[#98989D] leading-relaxed">Official CSW21 word list, standard bonus squares, and precise scoring. The game you love, perfected.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ========== COMING SOON ========== -->
+  <section id="coming-soon" class="py-20 sm:py-28">
+    <div class="max-w-7xl mx-auto px-5 sm:px-8">
+      <div class="max-w-2xl mx-auto text-center reveal">
+        <span class="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-xs font-semibold tracking-wider uppercase bg-[#875EF7]/10 dark:bg-[#A685FF]/10 text-[#875EF7] dark:text-[#A685FF] border border-[#875EF7]/20 dark:border-[#A685FF]/20 mb-8">
+          Launching Soon
+        </span>
+        <h2 class="text-3xl sm:text-5xl font-bold tracking-tight mb-4">We're not quite ready.</h2>
+        <p class="text-[#86868B] dark:text-[#98989D] text-lg mb-12">But we're working on it. Be the first to know when Nigel launches.</p>
+
+        <div id="countdown" class="flex justify-center gap-4 sm:gap-8 mb-12">
+          <div class="countdown-item">
+            <span id="count-days" class="text-4xl sm:text-6xl font-bold tracking-tight gradient-text">00</span>
+            <span class="text-xs sm:text-sm text-[#86868B] dark:text-[#98989D] mt-1 font-medium">Days</span>
+          </div>
+          <span class="text-3xl sm:text-5xl font-light text-[#D1D1D6] dark:text-[#4D4D52] self-start mt-1">:</span>
+          <div class="countdown-item">
+            <span id="count-hours" class="text-4xl sm:text-6xl font-bold tracking-tight gradient-text">00</span>
+            <span class="text-xs sm:text-sm text-[#86868B] dark:text-[#98989D] mt-1 font-medium">Hours</span>
+          </div>
+          <span class="text-3xl sm:text-5xl font-light text-[#D1D1D6] dark:text-[#4D4D52] self-start mt-1">:</span>
+          <div class="countdown-item">
+            <span id="count-minutes" class="text-4xl sm:text-6xl font-bold tracking-tight gradient-text">00</span>
+            <span class="text-xs sm:text-sm text-[#86868B] dark:text-[#98989D] mt-1 font-medium">Minutes</span>
+          </div>
+          <span class="text-3xl sm:text-5xl font-light text-[#D1D1D6] dark:text-[#4D4D52] self-start mt-1">:</span>
+          <div class="countdown-item">
+            <span id="count-seconds" class="text-4xl sm:text-6xl font-bold tracking-tight gradient-text">00</span>
+            <span class="text-xs sm:text-sm text-[#86868B] dark:text-[#98989D] mt-1 font-medium">Seconds</span>
+          </div>
+        </div>
+
+        <form id="notify-form" class="flex flex-col sm:flex-row items-center justify-center gap-3 max-w-md mx-auto">
+          <label for="email" class="sr-only">Email address</label>
+          <input
+            id="email"
+            type="email"
+            placeholder="Enter your email"
+            required
+            class="w-full px-5 py-3.5 rounded-xl text-base bg-white dark:bg-[#2E2E33] border border-[#D1D1D6] dark:border-[#4D4D52] text-[#1D1D1F] dark:text-[#F5F5F7] placeholder-[#86868B] dark:placeholder-[#98989D] focus:outline-none focus:ring-2 focus:ring-[#875EF7]/40 dark:focus:ring-[#A685FF]/40 focus:border-transparent transition-all duration-200"
+          />
+          <button
+            type="submit"
+            class="w-full sm:w-auto px-8 py-3.5 rounded-xl text-base font-semibold text-white shadow-lg shadow-[#875EF7]/25 hover:shadow-[#875EF7]/40 transition-all duration-300 hover:scale-[1.02] active:scale-[0.98] whitespace-nowrap"
+            style="background: linear-gradient(135deg, #875EF7, #59ABFA);"
+          >
+            Notify Me
+          </button>
+        </form>
+      </div>
+    </div>
+  </section>
+
+  <!-- ========== FOOTER ========== -->
+  <footer class="border-t border-[#D1D1D6]/30 dark:border-[#4D4D52]/30 py-10">
+    <div class="max-w-7xl mx-auto px-5 sm:px-8 flex flex-col sm:flex-row items-center justify-between gap-4">
+      <div class="flex items-center gap-3">
+        <span class="logo-row gap-[2px]">
+          <span class="logo-tile" style="--size:18px"><span class="letter">N</span><span class="score">1</span></span>
+          <span class="logo-tile" style="--size:18px"><span class="letter">I</span><span class="score">1</span></span>
+          <span class="logo-tile" style="--size:18px"><span class="letter">G</span><span class="score">2</span></span>
+          <span class="logo-tile" style="--size:18px"><span class="letter">E</span><span class="score">1</span></span>
+          <span class="logo-tile logo-tile-glow" style="--size:18px"><span class="letter">L</span><span class="score">1</span></span>
+        </span>
+        <span class="text-xs text-[#86868B] dark:text-[#98989D]">&copy; 2026</span>
+      </div>
+      <div class="flex items-center gap-2">
+        <span class="text-xs text-[#86868B] dark:text-[#98989D] opacity-60">Built with</span>
+        <span class="text-xs font-semibold text-[#875EF7] dark:text-[#A685FF]">MAGPIE AI Engine</span>
+      </div>
+    </div>
+  </footer>
+
+  <!-- ========== TOAST ========== -->
+  <div id="toast" class="toast px-6 py-3 rounded-xl text-sm font-medium shadow-lg bg-[#1D1D1F] dark:bg-white text-white dark:text-[#1D1D1F]">
+    You're on the list!
+  </div>
+
+  <script>
+    // ============================================================
+    // 1. THEME
+    // ============================================================
+    (function initTheme() {
+      const html = document.documentElement;
+      const sun = document.getElementById('sun-icon');
+      const moon = document.getElementById('moon-icon');
+
+      const saved = localStorage.getItem('nigel-theme');
+      let isDark;
+      if (saved) {
+        isDark = saved === 'dark';
+      } else {
+        const hour = new Date().getHours();
+        isDark = hour < 6 || hour >= 18;
+      }
+
+      if (isDark) {
+        html.classList.add('dark');
+        sun.classList.remove('hidden');
+        moon.classList.add('hidden');
+      } else {
+        html.classList.remove('dark');
+        sun.classList.add('hidden');
+        moon.classList.remove('hidden');
+      }
+
+      document.getElementById('theme-toggle').addEventListener('click', function () {
+        const currentlyDark = html.classList.contains('dark');
+        if (currentlyDark) {
+          html.classList.remove('dark');
+          localStorage.setItem('nigel-theme', 'light');
+          sun.classList.add('hidden');
+          moon.classList.remove('hidden');
+        } else {
+          html.classList.add('dark');
+          localStorage.setItem('nigel-theme', 'dark');
+          sun.classList.remove('hidden');
+          moon.classList.add('hidden');
+        }
+      });
+    })();
+
+    // ============================================================
+    // 2. BOARD
+    // ============================================================
+    (function buildBoard() {
+      const container = document.getElementById('board-grid');
+
+      const bonuses = new Map();
+      const tw = [[0,0],[0,7],[0,14],[7,0],[7,14],[14,0],[14,7],[14,14]];
+      const dw = [[1,1],[2,2],[3,3],[4,4],[1,13],[2,12],[3,11],[4,10],[13,1],[12,2],[11,3],[10,4],[13,13],[12,12],[11,11],[10,10]];
+      const tl = [[1,5],[1,9],[5,1],[5,5],[5,9],[5,13],[9,1],[9,5],[9,9],[9,13],[13,5],[13,9]];
+      const dl = [[0,3],[0,11],[2,6],[2,8],[3,0],[3,7],[3,14],[6,2],[6,6],[6,8],[6,12],[7,3],[7,11],[8,2],[8,6],[8,8],[8,12],[11,0],[11,7],[11,14],[12,6],[12,8],[14,3],[14,11]];
+      tw.forEach(([r,c]) => bonuses.set(r+','+c, 'tw'));
+      dw.forEach(([r,c]) => bonuses.set(r+','+c, 'dw'));
+      tl.forEach(([r,c]) => bonuses.set(r+','+c, 'tl'));
+      dl.forEach(([r,c]) => bonuses.set(r+','+c, 'dl'));
+      bonuses.set('7,7', 'star');
+
+      const bonusLabel = { tw: 'TW', dw: 'DW', tl: 'TL', dl: 'DL', star: '' };
+
+      const placedTiles = [
+        { row: 7, col: 5, letter: 'N', score: 1 },
+        { row: 7, col: 6, letter: 'I', score: 1 },
+        { row: 7, col: 7, letter: 'G', score: 2 },
+        { row: 7, col: 8, letter: 'E', score: 1 },
+        { row: 7, col: 9, letter: 'L', score: 1 },
+        { row: 8, col: 9, letter: 'U', score: 1 },
+        { row: 9, col: 9, letter: 'X', score: 8 },
+        { row: 10, col: 9, letter: 'E', score: 1 },
+      ];
+
+      const tileMap = new Map();
+      placedTiles.forEach(t => {
+        const key = t.row + ',' + t.col;
+        if (!tileMap.has(key)) tileMap.set(key, t);
+      });
+
+      for (let r = 0; r < 15; r++) {
+        for (let c = 0; c < 15; c++) {
+          const cell = document.createElement('div');
+          cell.className = 'board-cell';
+          const key = r + ',' + c;
+          const bonus = bonuses.get(key) || 'normal';
+          cell.dataset.bonus = bonus;
+
+          if (bonus === 'star') {
+            cell.innerHTML = '<span class="star-icon">&#9733;</span>';
+          } else if (bonus !== 'normal') {
+            cell.textContent = bonusLabel[bonus];
+          }
+
+          const tile = tileMap.get(key);
+          if (tile) {
+            const tileEl = document.createElement('div');
+            tileEl.className = 'tile-piece';
+            if (tile.letter === 'L' && tile.row === 7) tileEl.classList.add('selected');
+            tileEl.innerHTML = `
+              <span class="tile-letter">${tile.letter}</span>
+              <span class="tile-score">${tile.score}</span>
+            `;
+            cell.appendChild(tileEl);
+          }
+
+          container.appendChild(cell);
+        }
+      }
+    })();
+
+    // ============================================================
+    // 3. COUNTDOWN
+    // ============================================================
+    (function startCountdown() {
+      const target = new Date();
+      target.setDate(target.getDate() + 60);
+      target.setHours(0, 0, 0, 0);
+
+      function pad(n) { return String(n).padStart(2, '0'); }
+
+      function tick() {
+        const now = new Date();
+        const diff = target - now;
+        if (diff <= 0) {
+          document.getElementById('count-days').textContent = '00';
+          document.getElementById('count-hours').textContent = '00';
+          document.getElementById('count-minutes').textContent = '00';
+          document.getElementById('count-seconds').textContent = '00';
+          return;
+        }
+        const days = Math.floor(diff / (1000 * 60 * 60 * 24));
+        const hours = Math.floor((diff % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60));
+        const minutes = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60));
+        const seconds = Math.floor((diff % (1000 * 60)) / 1000);
+        document.getElementById('count-days').textContent = pad(days);
+        document.getElementById('count-hours').textContent = pad(hours);
+        document.getElementById('count-minutes').textContent = pad(minutes);
+        document.getElementById('count-seconds').textContent = pad(seconds);
+      }
+      tick();
+      setInterval(tick, 1000);
+    })();
+
+    // ============================================================
+    // 4. EMAIL FORM
+    // ============================================================
+    document.getElementById('notify-form').addEventListener('submit', function (e) {
+      e.preventDefault();
+      const toast = document.getElementById('toast');
+      toast.classList.add('show');
+      setTimeout(() => toast.classList.remove('show'), 3000);
+      this.reset();
+    });
+
+    // ============================================================
+    // 5. SCROLL REVEAL
+    // ============================================================
+    (function scrollReveal() {
+      if (!window.IntersectionObserver) {
+        document.querySelectorAll('.reveal').forEach(el => el.classList.add('visible'));
+        return;
+      }
+      const observer = new IntersectionObserver((entries) => {
+        entries.forEach(entry => {
+          if (entry.isIntersecting) {
+            entry.target.classList.add('visible');
+            observer.unobserve(entry.target);
+          }
+        });
+      }, { threshold: 0.1, rootMargin: '0px 0px -40px 0px' });
+      document.querySelectorAll('.reveal').forEach(el => observer.observe(el));
+    })();
+  </script>
+</body>
+</html>

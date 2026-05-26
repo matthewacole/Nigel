@@ -1,0 +1,27 @@
+{
+  "lockfileVersion": 1,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "nigel-analysis-bridge",
+      "dependencies": {
+        "@kamilmielnik/trie": "^3.0.0",
+        "@scrabble-solver/configs": "^2.16.0",
+        "@scrabble-solver/solver": "^2.16.0",
+      },
+    },
+  },
+  "packages": {
+    "@kamilmielnik/trie": ["@kamilmielnik/trie@3.1.0", "", {}, "sha512-qHc6WMabx8+5OB8pH4Vt4zuG6gEE31ekHqk69wdSiXrVydelogLI6td33qGAAq5GgrgGsm3DRqeLrb0DhLmj8g=="],
+
+    "@scrabble-solver/configs": ["@scrabble-solver/configs@2.16.4", "", { "dependencies": { "@scrabble-solver/constants": "^2.16.4", "@scrabble-solver/types": "^2.16.4" } }, "sha512-OpbYA0+e2F++m/rDRNNZyUojJp0dbURZrIbQ0s+4r5K40uPZkvlEPhRxBDT9S461qnD6kRrh5MeS8E4nuV8IaA=="],
+
+    "@scrabble-solver/constants": ["@scrabble-solver/constants@2.16.4", "", {}, "sha512-XyLVLNXjMuGcYA3y/lz7rSY7zdxj52Ewgo+b9viiJIHm+BUKRPgJMeE70yEuWhXhEPeKcFHsw2n+b19i0JMcMw=="],
+
+    "@scrabble-solver/solver": ["@scrabble-solver/solver@2.16.4", "", { "dependencies": { "@kamilmielnik/trie": "^5.0.0", "@scrabble-solver/types": "^2.16.4" } }, "sha512-DY5XoTwIKP+0aPSJRD5UFmuDTIKawLxLQWDIAf9CMro+AjUax6zWSB90fUa7r+MdrL6z7wiknmfnkCCIiJ2/mA=="],
+
+    "@scrabble-solver/types": ["@scrabble-solver/types@2.16.4", "", { "dependencies": { "@scrabble-solver/constants": "^2.16.4" } }, "sha512-sCZ/zC9/qUDevBRtcUE0NZSSCjQRx5O4QbuouRpBm9ybZNK7SPZTSPv8AA0mVxn1vbnpEvvK+kXm3HNDMFvt8A=="],
+
+    "@scrabble-solver/solver/@kamilmielnik/trie": ["@kamilmielnik/trie@5.0.0", "", {}, "sha512-KYEkF8HEOAiaa+2PFKAl/do6l+qTmKNz1L5XIjo5lk/A84FKfJm6thDK+zkL9/qSE7o0DSadOyT/mblFUIRqqA=="],
+  }
+}

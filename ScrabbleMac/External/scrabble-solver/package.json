@@ -1,0 +1,10 @@
+{
+  "name": "nigel-analysis-bridge",
+  "version": "1.0.0",
+  "private": true,
+  "dependencies": {
+    "@scrabble-solver/solver": "^2.16.0",
+    "@scrabble-solver/configs": "^2.16.0",
+    "@kamilmielnik/trie": "^3.0.0"
+  }
+}

@@ -1,0 +1,696 @@
+#include "../src/compat/cpthread.h"
+#include "../src/compat/ctime.h"
+#include "../src/compat/linenoise.h"
+#include "../src/def/cpthread_defs.h"
+#include "../src/def/exec_defs.h"
+#include "../src/def/thread_control_defs.h"
+#include "../src/ent/move.h"
+#include "../src/ent/thread_control.h"
+#include "../src/impl/config.h"
+#include "../src/impl/exec.h"
+#include "../src/util/io_util.h"
+#include "../src/util/string_util.h"
+#include "test_constants.h"
+#include "test_util.h"
+#include <assert.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#define DEFAULT_NAP_TIME 0.01
+
+typedef struct ProcessArgs {
+  const char *arg_string;
+  const char *output_substr;
+  int expected_outerror_line_count;
+  const char *outerror_substr;
+  bool finished;
+  cpthread_mutex_t finished_mutex;
+} ProcessArgs;
+
+typedef struct AsyncArgs {
+  Config *config;
+  ErrorStack *error_stack;
+  const char *cmd;
+} AsyncArgs;
+
+typedef struct MainArgs {
+  int argc;
+  char **argv;
+} MainArgs;
+
+ProcessArgs *process_args_create(const char *arg_string,
+                                 const char *output_substr,
+                                 int expected_outerror_line_count,
+                                 const char *outerror_substr) {
+  ProcessArgs *process_args = malloc_or_die(sizeof(ProcessArgs));
+  process_args->arg_string = arg_string;
+  process_args->output_substr = output_substr;
+  process_args->expected_outerror_line_count = expected_outerror_line_count;
+  process_args->outerror_substr = outerror_substr;
+  process_args->finished = false;
+  cpthread_mutex_init(&process_args->finished_mutex);
+  return process_args;
+}
+
+void process_args_destroy(ProcessArgs *process_args) {
+  if (!process_args) {
+    return;
+  }
+  // All strings are owned by the caller
+  free(process_args);
+}
+
+bool get_process_args_finished(ProcessArgs *process_args) {
+  bool finished;
+  cpthread_mutex_lock(&process_args->finished_mutex);
+  finished = process_args->finished;
+  cpthread_mutex_unlock(&process_args->finished_mutex);
+  return finished;
+}
+
+void set_process_args_finished(ProcessArgs *process_args, bool finished) {
+  cpthread_mutex_lock(&process_args->finished_mutex);
+  process_args->finished = finished;
+  cpthread_mutex_unlock(&process_args->finished_mutex);
+}
+
+MainArgs *get_main_args_from_string(const char *arg_string) {
+  StringSplitter *arg_string_splitter =
+      split_string_by_whitespace(arg_string, true);
+  MainArgs *main_args = malloc_or_die(sizeof(MainArgs));
+  main_args->argc = string_splitter_get_number_of_items(arg_string_splitter);
+  main_args->argv = malloc_or_die(sizeof(char *) * main_args->argc);
+  for (int i = 0; i < main_args->argc; i++) {
+    main_args->argv[i] = get_formatted_string(
+        "%s", string_splitter_get_item(arg_string_splitter, i));
+  }
+  string_splitter_destroy(arg_string_splitter);
+  return main_args;
+}
+
+void main_args_destroy(MainArgs *main_args) {
+  if (!main_args) {
+    return;
+  }
+  for (int i = 0; i < main_args->argc; i++) {
+    free(main_args->argv[i]);
+  }
+  free(main_args->argv);
+  free(main_args);
+}
+
+void command_test_set_stream_in(FILE *stream) {
+  io_set_stream_in(stream);
+  linenoise_set_stream_in(stream);
+}
+
+void command_test_reset_stream_in(void) {
+  io_reset_stream_in();
+  linenoise_set_stream_in(NULL);
+}
+
+void command_test_set_stream_out(FILE *stream) {
+  io_set_stream_out(stream);
+  linenoise_set_stream_out(stream);
+}
+
+void command_test_reset_stream_out(void) {
+  io_reset_stream_out();
+  linenoise_set_stream_out(NULL);
+}
+
+void command_test_set_stream_err(FILE *stream) { io_set_stream_err(stream); }
+
+void command_test_reset_stream_err(void) { io_reset_stream_err(); }
+
+void block_for_search(const Config *config, int max_seconds) {
+  // Poll for the end of the command
+  double seconds_elapsed = 0;
+  ThreadControl *thread_control = config_get_thread_control(config);
+  while (true) {
+    if (thread_control_get_status(thread_control) ==
+        THREAD_CONTROL_STATUS_FINISHED) {
+      break;
+    }
+    ctime_nap(DEFAULT_NAP_TIME);
+    seconds_elapsed += DEFAULT_NAP_TIME;
+    if (seconds_elapsed >= (double)max_seconds) {
+      log_fatal("Test aborted after searching for %d seconds\n", max_seconds);
+    }
+  }
+}
+
+void block_for_process_command(ProcessArgs *process_args, int max_seconds) {
+  // Poll for the end of the process
+  double seconds_elapsed = 0;
+  while (1) {
+    if (get_process_args_finished(process_args)) {
+      break;
+    }
+    ctime_nap(DEFAULT_NAP_TIME);
+    seconds_elapsed += DEFAULT_NAP_TIME;
+    if (seconds_elapsed >= (double)max_seconds) {
+      log_fatal("Test aborted after processing for %d seconds\n", max_seconds);
+    }
+  }
+}
+
+void *sync_cmd_thread_worker(void *uncasted_args) {
+  AsyncArgs *args = (AsyncArgs *)uncasted_args;
+  execute_command_sync(args->config, args->error_stack, args->cmd);
+  return NULL;
+}
+
+void assert_command_status_and_output(Config *config, const char *command,
+                                      bool should_exit, int seconds_to_wait,
+                                      int expected_outerror_line_count) {
+  char *test_output_filename = get_test_filename("output");
+  char *test_outerror_filename = get_test_filename("outerror");
+
+  // Reset the contents of output
+  fclose_or_die(fopen_or_die(test_output_filename, "w"));
+
+  FILE *output_fh = fopen_or_die(test_output_filename, "w");
+  FILE *errorout_fh = fopen_or_die(test_outerror_filename, "w");
+
+  command_test_set_stream_out(output_fh);
+  command_test_set_stream_err(errorout_fh);
+
+  ErrorStack *error_stack = error_stack_create();
+
+  AsyncArgs async_args;
+  async_args.config = config;
+  async_args.error_stack = error_stack;
+  async_args.cmd = command;
+  cpthread_t sync_cmd_thread;
+  cpthread_create(&sync_cmd_thread, sync_cmd_thread_worker, &async_args);
+  cpthread_detach(sync_cmd_thread);
+
+  // Let the async command start up
+  ctime_nap(DEFAULT_NAP_TIME);
+
+  if (should_exit) {
+    char *status_string = command_search_status(config, true);
+    free(status_string);
+  }
+  block_for_search(config, seconds_to_wait);
+
+  if (!error_stack_is_empty(error_stack)) {
+    error_stack_print_and_reset(error_stack);
+  }
+
+  fclose_or_die(errorout_fh);
+
+  char *test_outerror = get_string_from_file_or_die(test_outerror_filename);
+  int newlines_in_outerror = count_newlines(test_outerror);
+
+  bool fail_test = false;
+  if (newlines_in_outerror != expected_outerror_line_count) {
+    printf(
+        "assert output: error counts do not match %d != %d\nfor command: %s\n",
+        newlines_in_outerror, expected_outerror_line_count, command);
+    printf("got outerror: >%s<\n", test_outerror);
+    fail_test = true;
+  }
+
+  if (fail_test) {
+    abort();
+  }
+
+  free(test_outerror);
+  free(test_output_filename);
+  free(test_outerror_filename);
+  command_test_reset_stream_out();
+  command_test_reset_stream_err();
+  error_stack_destroy(error_stack);
+}
+
+void test_command_execution(void) {
+  Config *config = config_create_default_test();
+
+  assert_command_status_and_output(config, "set -printonfinish true", false, 5,
+                                   0);
+
+  assert_command_status_and_output(config, "sim -lex CSW21 -it 1000 -plies 2h3",
+                                   false, 5, 2);
+
+  assert_command_status_and_output(
+      config,
+      "cgp 15/15/15/15/15/15/15/15/3ABCDEFG5/15/15/15/15/15/15 "
+      "ABC5DF/YXZ 0/0 0 -lex CSW21",
+      false, 5, 1);
+
+  // Test load cgp
+  assert_command_status_and_output(config, "cgp " ION_OPENING_CGP, false, 5, 0);
+
+  // Sim finishing probabilistically
+  // Get moves from just user input
+  assert_command_status_and_output(config, "cgp " ZILLION_OPENING_CGP, false, 1,
+                                   0);
+  assert_command_status_and_output(
+      config, "addmoves 8F LIN,8D ZILLION,8F ZILLION", false, 5, 0);
+
+  const MoveList *ml = config_get_move_list(config);
+  assert(move_list_get_count(ml) == 3);
+
+  assert_command_status_and_output(
+      config,
+      "sim -plies 2 -scond 95 -threads 8 -it 100000 -minp 50 -pfreq 5000000",
+      false, 60, 0);
+
+  assert(move_list_get_count(ml) == 3);
+
+  assert_command_status_and_output(config, "cgp " ZILLION_OPENING_CGP, false, 5,
+                                   0);
+  // Confirm that loading a cgp resets the movelist
+  assert(move_list_get_count(ml) == 0);
+
+  // Add moves before generating to confirm that the gen command
+  // resets the movelist
+  assert_command_status_and_output(
+      config, "addmoves  8f NIL,8F LIN,8D ZILLION,8F ZILLION", false, 5, 0);
+
+  assert_command_status_and_output(config, "cgp " ZILLION_OPENING_CGP, false, 5,
+                                   0);
+
+  // Sim a single iterations
+  // Get 18 moves from move gen and confirm movelist was reset.
+  assert_command_status_and_output(config, "gen -numplays 18 ", false, 5, 0);
+  // Add 4 more moves:
+  // 2 already exist
+  // 2 are new
+  // To get 20 total moves
+  assert_command_status_and_output(
+      config, "addmoves 8f NIL,8F LIN,8D ZILLION,8F ZILLION", false, 5, 0);
+  assert_command_status_and_output(
+      config, "sim -plies 2 -scond none -threads 8 -it 1 -pfreq 70", false, 60,
+      0);
+
+  // Sim finishes with max iterations
+  // Add user input moves that will be
+  // cleared by the subsequent movegen command.
+  assert_command_status_and_output(config, "r SOI", false, 5, 0);
+  assert_command_status_and_output(config, "addmoves ex SOI,ex IO,ex S", false,
+                                   5, 0);
+  assert_command_status_and_output(config, "cgp " DELDAR_VS_HARSHAN_CGP, false,
+                                   5, 0);
+  // Get all moves through move gen
+  assert_command_status_and_output(config, "gen -numplays 15", false, 5, 0);
+  assert_command_status_and_output(
+      config, "sim -plies 2 -threads 10 -it 200 -pfreq 60 -scond none ", false,
+      60, 0);
+
+  assert_command_status_and_output(config, "cgp " DELDAR_VS_HARSHAN_CGP, false,
+                                   5, 0);
+  // Sim interrupted by user
+  assert_command_status_and_output(config, "gen -numplays 15", false, 5, 0);
+  assert_command_status_and_output(
+      config, "sim -plies 2 -threads 10 -it 1000000 -pfreq 1000000", true, 5,
+      0);
+
+  // Infer finishes normally
+  assert_command_status_and_output(config, "cgp " EMPTY_CGP, false, 5, 0);
+  assert_command_status_and_output(
+      config, "infer 1 MUZAKY 58 -numplays 20 -threads 4 ", false, 60, 0);
+
+  // Infer interrupted
+  assert_command_status_and_output(config, "cgp " EMPTY_CGP, false, 5, 0);
+  assert_command_status_and_output(config, "infer 1 3 -numplays 20 -threads 3 ",
+                                   true, 5, 1);
+
+  // Autoplay finishes normally
+  assert_command_status_and_output(
+      config,
+      "autoplay game 10 -lex CSW21 -s1 equity -s2 equity "
+      "-r1 best -r2 best -numplays 1 -threads 3 -gp true",
+      false, 30, 0);
+
+  // Autoplay interrupted
+  assert_command_status_and_output(
+      config,
+      "autoplay game 10000000 -lex CSW21 -s1 equity -s2 equity "
+      "-r1 best -r2 best -threads 5 -hr false -gp false",
+      true, 5, 0);
+
+  assert_command_status_and_output(
+      config,
+      "autoplay game 10 -lex CSW21 -s1 equity -s2 equity "
+      "-r1 best -r2 best -threads 1 -hr false -gp true -pfreq 4",
+      false, 30, 0);
+
+  assert_command_status_and_output(
+      config,
+      "autoplay game 10 -lex CSW21 -s1 equity -s2 equity "
+      "-r1 best -r2 best -threads 1 -hr true -gp false -pfreq 0",
+      false, 30, 0);
+
+  assert_command_status_and_output(
+      config,
+      "autoplay game 50 -l1 CSW21 -l2 NWL20 -s1 equity -s2 equity "
+      "-r1 best -r2 best -threads 1 -hr true -gp true",
+      false, 30, 0);
+
+  // Catalan
+  assert_command_status_and_output(config, "cgp " CATALAN_CGP, false, 5, 0);
+  assert_command_status_and_output(config, "gen -r1 all -r2 all -numplays 15",
+                                   false, 5, 0);
+  assert_command_status_and_output(
+      config, "sim -plies 2 -threads 10 -it 200 -pfreq 60 -scond none ", false,
+      60, 0);
+  assert_command_status_and_output(config, "cgp " EMPTY_CATALAN_CGP, false, 5,
+                                   0);
+  assert_command_status_and_output(
+      config, "infer 1 AIMSX 52 -numplays 20 -threads 4 -pfreq 1000000", false,
+      60, 0);
+
+  assert_command_status_and_output(
+      config,
+      "autoplay game 10 -s1 equity -s2 equity -r1 "
+      "best -r2 best -numplays 1  -hr false -gp false ",
+      false, 30, 0);
+  // CSW
+  assert_command_status_and_output(config, "cgp " DELDAR_VS_HARSHAN_CGP, false,
+                                   5, 0);
+  assert_command_status_and_output(config, "gen -r1 all -r2 all -numplays 15",
+                                   false, 5, 0);
+  assert_command_status_and_output(
+      config, "sim -plies 2 -threads 10 -it 200 -pfreq 60 -scond none ", false,
+      60, 0);
+
+  assert_command_status_and_output(config, "cgp " EMPTY_CGP, false, 5, 0);
+  assert_command_status_and_output(
+      config, "infer 1 DGINR 18 -numplays 20 -threads 4 -pfreq 1000000 ", false,
+      60, 0);
+
+  assert_command_status_and_output(
+      config,
+      "autoplay game 10 -lex CSW21 -s1 equity -s2 equity "
+      "-r1 best -r2 best -numplays 1 -gp false ",
+      false, 30, 0);
+  // Polish
+  // Turn off word maps for Polish
+  assert_command_status_and_output(config, "set -wmp false", false, 5, 0);
+  assert_command_status_and_output(config, "cgp " POLISH_CGP, false, 5, 0);
+  assert_command_status_and_output(config, "gen -r1 all -r2 all -numplays 15",
+                                   false, 5, 0);
+  assert_command_status_and_output(
+      config, "sim -plies 2 -threads 10 -it 200 -pfreq 60 -scond none ", false,
+      60, 0);
+
+  assert_command_status_and_output(config, "cgp " EMPTY_POLISH_CGP, false, 5,
+                                   0);
+  assert_command_status_and_output(config,
+                                   "infer 1 HUJA 20 -numplays 20 -pfreq "
+                                   "1000000 -threads 4",
+                                   false, 60, 0);
+
+  assert_command_status_and_output(
+      config,
+      "autoplay game 10 -s1 equity -s2 equity -r1 best "
+      "-r2 best -numplays 1 -lex OSPS49 -hr false -gp false",
+      false, 30, 0);
+  config_destroy(config);
+}
+
+void test_process_command(const char *arg_string, const char *output_substr,
+                          int expected_outerror_line_count,
+                          const char *outerror_substr) {
+
+  char *test_output_filename = get_test_filename("output");
+  char *test_outerror_filename = get_test_filename("outerror");
+
+  const char *disable_save_settings = "";
+  if (!has_substring(arg_string, "-saves")) {
+    disable_save_settings = "-savesettings false";
+  }
+
+  char *arg_string_with_exec = get_formatted_string(
+      "./bin/magpie %s %s", arg_string, disable_save_settings);
+
+  // Reset the contents of output
+  fclose_or_die(fopen_or_die(test_output_filename, "w"));
+
+  FILE *output_fh = fopen_or_die(test_output_filename, "w");
+  FILE *errorout_fh = fopen_or_die(test_outerror_filename, "w");
+
+  command_test_set_stream_out(output_fh);
+  command_test_set_stream_err(errorout_fh);
+
+  MainArgs *main_args = get_main_args_from_string(arg_string_with_exec);
+  ConfigArgs config_args = {.data_paths = DEFAULT_TEST_DATA_PATH,
+                            .settings_filename = DEFAULT_TEST_SETTINGS_FILENAME,
+                            .use_wmp = true};
+
+  process_command_with_config_args(main_args->argc, main_args->argv,
+                                   &config_args);
+  main_args_destroy(main_args);
+
+  char *test_output = get_string_from_file_or_die(test_output_filename);
+  char *test_outerror = get_string_from_file_or_die(test_outerror_filename);
+
+  if (!has_substring(test_output, output_substr)) {
+    printf("pattern not found in output:\n%s\n***\n%s\n", test_output,
+           output_substr);
+    printf("***\nerrorout:\n%s\n", test_outerror);
+    assert(0);
+  }
+
+  if (!has_substring(test_outerror, outerror_substr)) {
+    printf("pattern not found in error:\n%s\n***\n%s\n", test_outerror,
+           outerror_substr);
+    assert(0);
+  }
+
+  int newlines_in_outerror = count_newlines(test_outerror);
+  if (newlines_in_outerror != expected_outerror_line_count) {
+    printf("test process command: error counts do not match %d != %d\nfor "
+           "command: %s\n",
+           newlines_in_outerror, expected_outerror_line_count, arg_string);
+    printf("got:\n%s\n", test_outerror);
+    assert(0);
+  }
+
+  free(test_output);
+  free(test_outerror);
+  delete_file(test_output_filename);
+  delete_file(test_outerror_filename);
+  free(test_output_filename);
+  free(test_outerror_filename);
+  free(arg_string_with_exec);
+  command_test_reset_stream_out();
+  command_test_reset_stream_err();
+}
+
+void test_exec_single_command(void) {
+  char *plies_error_substr = get_formatted_string(
+      "error %d", ERROR_STATUS_CONFIG_LOAD_MALFORMED_INT_ARG);
+  test_process_command("sim -lex CSW21 -it 10 -plies 2h3 -printonfinish true",
+                       NULL, 2, plies_error_substr);
+  free(plies_error_substr);
+
+  test_process_command("infer 1 MUZAKY 58 -numplays 20 -threads 4 -lex CSW21 "
+                       "-printonfinish true",
+                       "Total target racks", 0, NULL);
+}
+
+void *test_process_command_async(void *uncasted_process_args) {
+  ProcessArgs *process_args = (ProcessArgs *)uncasted_process_args;
+  test_process_command(process_args->arg_string, process_args->output_substr,
+                       process_args->expected_outerror_line_count,
+                       process_args->outerror_substr);
+  set_process_args_finished(process_args, true);
+  return NULL;
+}
+
+void test_exec_async_command(void) {
+  char *test_input_filename = get_test_filename("input");
+
+  // Reset the contents of input
+  unlink(test_input_filename);
+
+  // Create the FIFO if it doesn't exist
+  if (mkfifo(test_input_filename, 0666) == -1) {
+    perror("mkfifo");
+  }
+
+  FILE *input_writer = fopen_or_die(test_input_filename, "w+");
+  FILE *input_reader = fopen_or_die(test_input_filename, "r");
+  command_test_set_stream_in(input_reader);
+
+  ProcessArgs *process_args =
+      process_args_create("set -mode async -printonfinish true", "autoplay", 1,
+                          "unrecognized async command");
+
+  cpthread_t cmd_execution_thread;
+  cpthread_create(&cmd_execution_thread, test_process_command_async,
+                  process_args);
+  cpthread_detach(cmd_execution_thread);
+
+  ctime_nap(1.0);
+  fprintf_or_die(input_writer,
+                 "set -r1 best -r2 best -it 1 -numplays 1 -threads 1\n");
+  fflush_or_die(input_writer);
+  ctime_nap(1.0);
+  fprintf_or_die(
+      input_writer,
+      "autoplay game 1 -lex CSW21 -s1 equity -s2 equity -gp false\n");
+  fflush_or_die(input_writer);
+  ctime_nap(1.0);
+  fprintf_or_die(
+      input_writer,
+      "autoplay game 10000000 -lex CSW21 -s1 equity -s2 equity  -gp false\n");
+  fflush_or_die(input_writer);
+  // Try to immediately start another command while the previous one
+  // is still running. This should give a warning.
+  fprintf_or_die(
+      input_writer,
+      "autoplay game 1 -lex CSW21 -s1 equity -s2 equity -gp false\n");
+  fflush_or_die(input_writer);
+  ctime_nap(1.0);
+  // Make sure the status command doesn't crash anything
+  fprintf_or_die(input_writer, ASYNC_STATUS_COMMAND_STRING);
+  fprintf_or_die(input_writer, "\n");
+  fflush_or_die(input_writer);
+  ctime_nap(1.0);
+  // Interrupt the autoplay which won't finish in 1 second
+  fprintf_or_die(input_writer, ASYNC_STOP_COMMAND_STRING);
+  fprintf_or_die(input_writer, "\n");
+  fflush_or_die(input_writer);
+  ctime_nap(1.0);
+  fprintf_or_die(input_writer, TERMINATE_KEYWORD "\n");
+  fflush_or_die(input_writer);
+  ctime_nap(1.0);
+
+  // Wait for magpie to quit
+  block_for_process_command(process_args, 5);
+
+  fclose_or_die(input_writer);
+  fclose_or_die(input_reader);
+  delete_fifo(test_input_filename);
+  process_args_destroy(process_args);
+  free(test_input_filename);
+  command_test_reset_stream_in();
+}
+
+void test_exec_sync_command(void) {
+  char *test_input_filename = get_test_filename("input");
+
+  // Reset the contents of input
+  unlink(test_input_filename);
+
+  FILE *input_writer = fopen_or_die(test_input_filename, "w+");
+  FILE *input_reader = fopen_or_die(test_input_filename, "r");
+  command_test_set_stream_in(input_reader);
+
+  char *initial_command = get_formatted_string(
+      "cgp %s -printonfinish true -mode sync -hr false", EMPTY_CGP);
+
+  char *config_load_error_substr = get_formatted_string(
+      "error %d", ERROR_STATUS_CONFIG_LOAD_UNRECOGNIZED_ARG);
+
+  ProcessArgs *process_args = process_args_create(
+      initial_command, "autoplay games 20", 1, config_load_error_substr);
+
+  cpthread_t cmd_execution_thread;
+  cpthread_create(&cmd_execution_thread, test_process_command_async,
+                  process_args);
+  cpthread_detach(cmd_execution_thread);
+
+  write_to_stream(input_writer, "infer 1 DGINR 18 -numplays 7 -threads 4 "
+                                "-pfreq 1000000 -printonfinish true\n");
+  write_to_stream(
+      input_writer,
+      "set -r1 best -r2 b -nump 1 -threads 4  -printonfinish true\n");
+  write_to_stream(input_writer, "autoplay game 10 -lex CSW21 -s1 equity -s2 "
+                                "equity -gp true  -printonfinish true\n");
+  // Stop should have no effect and appear as an error
+  write_to_stream(input_writer, ASYNC_STOP_COMMAND_STRING);
+  fprintf_or_die(input_writer, "\n");
+  write_to_stream(input_writer, TERMINATE_KEYWORD "\n");
+  fclose_or_die(input_writer);
+
+  // Wait for magpie to quit
+  block_for_process_command(process_args, 30);
+
+  fclose_or_die(input_reader);
+  delete_fifo(test_input_filename);
+  process_args_destroy(process_args);
+  free(config_load_error_substr);
+  free(test_input_filename);
+  free(initial_command);
+  command_test_reset_stream_in();
+}
+
+void run_short_autoplay(const char *initial_cmd) {
+  // Run the executable with a single command that doesn't change any settings
+  // so that when the process finishes it will write to settings.txt file again
+  // with the same settings
+  char *test_input_filename = get_test_filename("input");
+
+  // Reset the contents of input
+  unlink(test_input_filename);
+
+  FILE *input_writer = fopen_or_die(test_input_filename, "w+");
+  FILE *input_reader = fopen_or_die(test_input_filename, "r");
+  command_test_set_stream_in(input_reader);
+
+  ProcessArgs *process_args =
+      process_args_create(initial_cmd, "autoplay games 2", 0, "");
+
+  cpthread_t cmd_execution_thread;
+  cpthread_create(&cmd_execution_thread, test_process_command_async,
+                  process_args);
+  cpthread_detach(cmd_execution_thread);
+
+  write_to_stream(input_writer, "autoplay games 1\n");
+  write_to_stream(input_writer, TERMINATE_KEYWORD "\n");
+  fclose_or_die(input_writer);
+
+  // Wait for magpie to quit
+  block_for_process_command(process_args, 5);
+
+  fclose_or_die(input_reader);
+  delete_fifo(test_input_filename);
+  process_args_destroy(process_args);
+  free(test_input_filename);
+  command_test_reset_stream_in();
+}
+
+void test_save_settings(void) {
+  const int remove_result = remove(DEFAULT_TEST_SETTINGS_FILENAME);
+  if (remove_result != 0) {
+    printf("no existing test settings file\n");
+  } else {
+    printf("removed existing test settings file\n");
+  }
+
+  run_short_autoplay("set -mode sync -lex CSW21 -bb 73 -gp true "
+                     "-savesettings true -hr false");
+
+  char *save1 = get_string_from_file_or_die(DEFAULT_TEST_SETTINGS_FILENAME);
+
+  run_short_autoplay("set -savesettings true");
+
+  char *save2 = get_string_from_file_or_die(DEFAULT_TEST_SETTINGS_FILENAME);
+
+  remove_or_die(DEFAULT_TEST_SETTINGS_FILENAME);
+
+  assert_strings_equal(save1, save2);
+
+  free(save1);
+  free(save2);
+}
+
+void test_command(void) {
+  test_exec_single_command();
+  test_command_execution();
+  test_exec_async_command();
+  test_exec_sync_command();
+  test_save_settings();
+  command_test_reset_stream_out();
+  command_test_reset_stream_err();
+  command_test_reset_stream_in();
+}

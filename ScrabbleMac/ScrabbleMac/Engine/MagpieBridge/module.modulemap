@@ -1,0 +1,5 @@
+module MagpieBridge {
+    header "magpie_shim.h"
+    link "magpie"
+    export *
+}

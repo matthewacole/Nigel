@@ -1,0 +1,23 @@
+# Auto-detect text files
+* text=auto
+
+# Source code
+*.swift text diff=swift
+*.py text diff=python
+*.ts text diff=typescript
+*.js text diff=javascript
+*.json text
+*.css text
+*.html text
+*.sh text eol=lf
+*.md text
+*.yml text
+*.yaml text
+*.toml text
+
+# Binary
+*.png binary
+*.icns binary
+*.psd binary
+*.ttf binary
+*.otf binary

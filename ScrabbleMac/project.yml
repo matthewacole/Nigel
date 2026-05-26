@@ -1,0 +1,71 @@
+name: ScrabbleMac
+options:
+  bundleIdPrefix: com.scrabble
+  deploymentTarget:
+    macOS: "14.0"
+  xcodeVersion: "15.0"
+  createIntermediateGroups: true
+  generateEmptyDirectories: true
+
+settings:
+  base:
+    Swift_VERSION: "5.9"
+    MACOSX_DEPLOYMENT_TARGET: "14.0"
+    PRODUCT_BUNDLE_IDENTIFIER: com.scrabble.ScrabbleMac
+    MARKETING_VERSION: "1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    GENERATE_INFOPLIST_FILE: YES
+    INFOPLIST_KEY_CFBundleDisplayName: "Scrabble"
+    INFOPLIST_KEY_LSApplicationCategoryType: "public.app-category.boardGames"
+    SWIFT_EMIT_LOC_STRINGS: YES
+    CODE_SIGN_IDENTITY: "-"
+    SWIFT_STRICT_CONCURRENCY: minimal
+
+targets:
+  ScrabbleMac:
+    type: application
+    platform: macOS
+    sources:
+      - path: ScrabbleMac
+        excludes:
+          - "**/._*"
+          - "Data/CSW21_words.txt"
+    settings:
+      base:
+        PRODUCT_NAME: ScrabbleMac
+        INFOPLIST_KEY_NSAppTransportSecurity_AllowsArbitraryLoads: YES
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        ENABLE_PREVIEWS: YES
+        SWIFT_VERSION: "5.9"
+        MACOSX_DEPLOYMENT_TARGET: "14.0"
+        OTHER_LDFLAGS:
+          - "-lmagpie"
+        LIBRARY_SEARCH_PATHS:
+          - "$(PROJECT_DIR)/ScrabbleMac/Engine/lib"
+          - "$(PROJECT_DIR)/External/MAGPIE/build"
+        HEADER_SEARCH_PATHS:
+          - "$(PROJECT_DIR)/ScrabbleMac/Engine/MagpieBridge"
+          - "$(PROJECT_DIR)/External/MAGPIE/src"
+          - "$(PROJECT_DIR)/External/MAGPIE/src/def"
+          - "$(PROJECT_DIR)/External/MAGPIE/src/ent"
+          - "$(PROJECT_DIR)/External/MAGPIE/src/impl"
+          - "$(PROJECT_DIR)/External/MAGPIE/src/str"
+          - "$(PROJECT_DIR)/External/MAGPIE/src/util"
+          - "$(PROJECT_DIR)/External/MAGPIE/src/compat"
+        GCC_PREPROCESSOR_DEFINITIONS:
+          - "BOARD_DIM=15"
+        RUNPATH_SEARCH_PATHS:
+          - "$(PROJECT_DIR)/ScrabbleMac/Engine/lib"
+          - "$(PROJECT_DIR)/External/MAGPIE/build"
+    resources:
+      - path: ScrabbleMac/Data
+        excludes:
+          - "CSW21_words.txt"
+      - path: ScrabbleMac/Resources
+    entitlements:
+      path: ScrabbleMac/ScrabbleMac.entitlements
+      properties:
+        com.apple.security.app-sandbox: true
+        com.apple.security.files.user-selected.read-only: true
+        com.apple.security.files.user-selected.read-write: true

@@ -1,0 +1,50 @@
+# Xcode
+*.xcodeproj/
+*.xcworkspace/
+*.xcuserdata/
+DerivedData/
+*.xcuserstate
+*.moved-aside
+
+# Build artifacts
+build/
+*.o
+*.dylib
+*.dSYM
+
+# macOS
+.DS_Store
+._*
+.AppleDouble
+.LSOverride
+Thumbs.db
+ehthumbs.db
+
+# Assets (generated icon)
+# Track PNG source + script; ICNS is generated during build
+*.icns
+
+# Python
+python_deps/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+*.egg
+.venv/
+env/
+
+# Node / Bun
+node_modules/
+*.node
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# Game saves (user data)
+Saves/

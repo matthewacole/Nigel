@@ -1,0 +1,39 @@
+.vscode
+bin
+obj
+cov
+covhtml
+*.gcda
+*.gcno
+*.info
+*.out
+magpie*
+dev/*.txt
+perf*
+.env
+data
+testdata
+versioned-tarballs
+quackle
+*.gcg
+oprofile_data
+cppcheck_*
+TODO
+*.DS_Store
+settings.txt
+
+# Node.js / Playwright
+node_modules/
+package-lock.json
+test-results/
+playwright-report/
+playwright/.cache/
+
+# Python venv
+venv/
+
+# Compiled libraries
+*.a
+PR_DESCRIPTION.md
+PR_TITLE.txt
+SPEEDUP_NOTES.md
